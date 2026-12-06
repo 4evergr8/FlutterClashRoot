@@ -2,7 +2,10 @@ import 'package:clashroot/service/control.dart';
 import 'package:clashroot/service/path.dart';
 import 'package:clashroot/service/yaml.dart';
 import 'package:clashroot/widget.dart';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class ControlView extends StatefulWidget {
@@ -62,8 +65,15 @@ class _ControlViewState extends State<ControlView> with AutomaticKeepAliveClient
 
   Future<void> _exportLog() async {
     try {
-      final path = await exportLog(300);
-      showSnackBarGlobal("success", "已导出到 $path");
+      final log = await readLogTail(300);
+      final now = DateTime.now();
+      final stamp = '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}${now.second.toString().padLeft(2, '0')}';
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile.fromData(utf8.encode(log), mimeType: 'text/plain')],
+          fileNameOverrides: ['clash-log-$stamp.txt'],
+        ),
+      );
     } catch (e) {
       showSnackBarGlobal("error", '$e');
     }
