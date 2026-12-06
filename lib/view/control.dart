@@ -60,6 +60,15 @@ class _ControlViewState extends State<ControlView> with AutomaticKeepAliveClient
     }
   }
 
+  Future<void> _exportLog() async {
+    try {
+      final path = await exportLog(300);
+      showSnackBarGlobal("success", "已导出到 $path");
+    } catch (e) {
+      showSnackBarGlobal("error", '$e');
+    }
+  }
+
   Future<void> _runTest() async {
     final close = showSnackBarGlobal("load", "请稍候...");
     try {
@@ -167,7 +176,7 @@ class _ControlViewState extends State<ControlView> with AutomaticKeepAliveClient
             ),
             const SizedBox(height: 12),
 
-            // 测试和 WEBUI 按钮并排
+            // 测试、导出和 WEBUI 按钮并排
             Row(
               children: [
                 Expanded(
@@ -175,6 +184,19 @@ class _ControlViewState extends State<ControlView> with AutomaticKeepAliveClient
                     onPressed: _runTest,
                     icon: const Icon(Icons.bug_report),
                     label: const Text('测试'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Theme.of(context).colorScheme.primary,
+                      foregroundColor: Theme.of(context).colorScheme.onPrimary,
+                      minimumSize: const Size(120, 50),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: _exportLog,
+                    icon: const Icon(Icons.download),
+                    label: const Text('导出'),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Theme.of(context).colorScheme.primary,
                       foregroundColor: Theme.of(context).colorScheme.onPrimary,
