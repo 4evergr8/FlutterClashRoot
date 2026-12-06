@@ -45,6 +45,19 @@ Future<String> clashStart() async {
   return "OK\n$output";
 }
 
+Future<String> exportLog(int lines) async {
+  final now = DateTime.now();
+  final stamp = '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}${now.second.toString().padLeft(2, '0')}';
+  final target = '/sdcard/Download/clash-log-$stamp.txt';
+
+  final result = await Process.run("su", ["-c", "busybox tail -n $lines $logPath > '$target' && chmod 644 '$target'"]);
+
+  if (result.exitCode != 0) {
+    throw Exception("FAIL\n${result.stdout}\n${result.stderr}");
+  }
+  return target;
+}
+
 Future<String> clashTest() async {
   final result = await Process.run("su", ["-c", "busybox", "sh", scriptPath, "test"]);
 
