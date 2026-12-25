@@ -157,7 +157,7 @@ proxy-providers:
 
 产物有两个:
 
-- `ClashRoot-Module`:模块压缩包,内含mihomo、metacubexd、geoip/geosite
+- `ClashRoot-Module`:模块压缩包,内含Smart内核(vernesong/mihomo)、metacubexd、geoip/geosite
 - `ClashRoot-APK`:应用安装包
 
 模块包在APK编译**之前**上传,所以即使APK编译失败,模块包依然可以下载。
@@ -166,5 +166,6 @@ proxy-providers:
 
 - 本项目采用GitHub Action进行编译
 - 部分软件界面参考[chen08209/FlClash](https://github.com/chen08209/FlClash)
+- Smart内核来自[vernesong/mihomo](https://github.com/vernesong/mihomo)的`Prerelease-Alpha`预发布版
 - WebUI来自[MetaCubeX/metacubexd](https://github.com/MetaCubeX/metacubexd)
 - 规则集合来自[Loyalsoldier/v2ray-rules-dat](https://github.com/Loyalsoldier/v2ray-rules-dat)
