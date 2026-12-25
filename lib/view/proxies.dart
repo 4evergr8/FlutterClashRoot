@@ -44,7 +44,7 @@ class _ProxiesViewState extends State<ProxiesView>
   Future<void>? _loading;
 
   List<GroupSection> groups = [];
-  Map<String, Map<String, dynamic>> proxies = {};
+  Map<String, Map<String, dynamic>> nodes = {};
 
   /// 存「已折叠」的组名，默认空集合即全部默认展开，刷新后保留手动折叠状态
   final Set<String> collapsedGroups = {};
@@ -110,7 +110,7 @@ class _ProxiesViewState extends State<ProxiesView>
     try {
       while (!_disposed) {
         try {
-          // 只从 data.yaml 读取连接 API 所需的端口/密钥和延迟配色超时，不读 config.yaml 或订阅文件
+          // data.yaml 只读端口/密钥/延迟配色超时；config.yaml 只借 proxy-groups 组名做排序（组与节点内容全走 API）
           final settings = await yamlRead(dataPath);
           final port = settings['port'].toString();
           final secret = settings['secret']?.toString() ?? '';
@@ -120,53 +120,70 @@ class _ProxiesViewState extends State<ProxiesView>
           );
 
           final base = 'http://127.0.0.1:$port';
-          final proxiesData = await _getJson(
-            Uri.parse('$base/proxies'),
+          final groupData = await _getJson(Uri.parse('$base/group'), secret);
+          if (_disposed) return;
+
+          // 节点的完整对象在各 provider 的 proxies 数组里
+          final providerData = await _getJson(
+            Uri.parse('$base/providers/proxies'),
             secret,
           );
           if (_disposed) return;
 
-          final rawProxies = proxiesData['proxies'];
-          if (rawProxies is! Map || rawProxies.isEmpty) {
-            await Future.delayed(const Duration(milliseconds: 500));
-            continue;
+          final providerNodes = <String, Map<String, dynamic>>{};
+          final rawProviders = providerData['providers'];
+          if (rawProviders is Map) {
+            for (final pv in rawProviders.values) {
+              if (pv is Map && pv['proxies'] is List) {
+                for (final n in pv['proxies'] as List) {
+                  if (n is Map && n['name'] != null) {
+                    providerNodes[n['name']
+                        .toString()] = Map<String, dynamic>.from(n);
+                  }
+                }
+              }
+            }
           }
 
-          final proxiesMap = <String, Map<String, dynamic>>{
-            for (final e in rawProxies.entries)
-              if (e.value is Map)
-                e.key.toString(): Map<String, dynamic>.from(e.value as Map),
+          final groupApiByName = <String, Map<String, dynamic>>{
+            for (final item in (groupData['proxies'] as List? ?? []))
+              if (item is Map && item['name'] != null)
+                item['name'].toString(): Map<String, dynamic>.from(item),
           };
 
-          // /group 直接返回核心按配置顺序排列的全部代理组（含 all、now、testUrl 等）
-          final groupData = await _getJson(Uri.parse('$base/group'), secret);
-          if (_disposed) return;
+          // /group 底层是 Go map 遍历，每次返回的组顺序都是随机的；按 config.yaml 组名顺序排列
+          final config = await yamlRead(configPath);
+          final configOrder = <String>[
+            for (final g in (config['proxy-groups'] as List? ?? []))
+              if (g is Map && g['name'] != null) g['name'].toString(),
+          ];
+          final orderedNames = <String>[
+            ...configOrder.where(groupApiByName.containsKey),
+            ...groupApiByName.keys.where((n) => !configOrder.contains(n)),
+          ];
 
           final sections = <GroupSection>[
-            for (final item in (groupData['proxies'] as List? ?? []))
-              if (item is Map &&
-                  (item['name']?.toString() ?? '').isNotEmpty &&
-                  item['name'] != 'GLOBAL')
+            for (final name in {...orderedNames}.toList())
+              if (name != 'GLOBAL')
                 GroupSection(
-                  <String, dynamic>{
-                    ...proxiesMap[item['name']] ?? const {},
-                    ...Map<String, dynamic>.from(item),
-                  },
-                  ((item['all'] as List?) ?? [])
+                  groupApiByName[name]!,
+                  ((groupApiByName[name]!['all'] as List?) ?? [])
                       .map((e) => e.toString())
                       .toList(),
                 ),
           ];
 
-          // 核心刚启动或 provider 还没拉完时组内成员会是空的，空名单继续等
-          if (sections.isEmpty || !sections.any((g) => g.members.isNotEmpty)) {
+          // 核心刚启动或 provider 还没拉完时节点列表为空，继续重试等待
+          if (sections.isEmpty ||
+              !sections.any((g) => g.members.isNotEmpty) ||
+              providerNodes.isEmpty) {
             await Future.delayed(const Duration(milliseconds: 500));
             continue;
           }
 
           if (mounted) {
             setState(() {
-              proxies = proxiesMap;
+              nodes = providerNodes;
               groups = sections;
               isWaiting = false;
             });
@@ -344,7 +361,7 @@ class _ProxiesViewState extends State<ProxiesView>
 
     final aliveCount =
         members.where((m) {
-          final info = proxies[m];
+          final info = nodes[m];
           return info != null && _linkState(info, groupTestUrl).alive == true;
         }).length;
     final t =
@@ -441,7 +458,7 @@ class _ProxiesViewState extends State<ProxiesView>
 
   Widget _buildNodeCard(BuildContext context, GroupSection group, String name) {
     final cs = Theme.of(context).colorScheme;
-    final info = proxies[name] ?? <String, dynamic>{};
+    final info = nodes[name] ?? <String, dynamic>{};
     final isCurrent = group.info['now']?.toString() == name;
     final isGroupNode = info['all'] is List;
 
