@@ -13,13 +13,13 @@ class ProxiesView extends StatefulWidget {
 }
 
 class GroupSection {
-  final Map<String, dynamic> config;
   final Map<String, dynamic> info;
   final List<String> members;
 
-  GroupSection(this.config, this.info, this.members);
+  GroupSection(this.info, this.members);
 
-  String get name => (info['name'] ?? config['name'] ?? '').toString();
+  String get name => (info['name'] ?? '').toString();
+  String get testUrl => info['testUrl']?.toString() ?? '';
 }
 
 class _HeaderEntry {
@@ -33,33 +33,31 @@ class _NodeEntry {
   _NodeEntry(this.group, this.name);
 }
 
+/// 与 WebUI 对齐：优先取当前组测速 URL 在 extra 里的成功记录，其次任意 extra 成功记录，
+/// 再其次已失败的 extra 记录，最后才回退顶层 history（顶层 alive 只代表最后一次任意 URL 测试，不可直接用于存活统计）
+class _PickedDelay {
+  final String label;
+  final List history;
+  final bool? alive;
+
+  _PickedDelay(this.label, this.history, [this.alive]);
+
+  int? get latestDelay {
+    if (history.isEmpty || history.last is! Map) return null;
+    return ((history.last as Map)['delay'] as num?)?.toInt();
+  }
+
+  bool get isAlive {
+    if (alive != null) return alive!;
+    final d = latestDelay;
+    return d != null && d > 0;
+  }
+}
+
 class _ProxiesViewState extends State<ProxiesView>
     with AutomaticKeepAliveClientMixin {
   @override
   bool get wantKeepAlive => false;
-
-  static const _groupTypes = {
-    'Selector',
-    'URLTest',
-    'Fallback',
-    'LoadBalance',
-    'Relay',
-    'Smart',
-  };
-
-  /// 订阅 yaml 中允许展示的节点字段（白名单，避免泄露 password/uuid 等凭据）
-  static const _defKeys = [
-    'type',
-    'network',
-    'tls',
-    'sni',
-    'servername',
-    'cipher',
-    'flow',
-    'encryption',
-    'skip-cert-verify',
-    'ip-version',
-  ];
 
   final HttpClient _client = HttpClient();
 
@@ -68,10 +66,8 @@ class _ProxiesViewState extends State<ProxiesView>
 
   List<GroupSection> groups = [];
   Map<String, Map<String, dynamic>> proxies = {};
-  Map<String, Map<String, dynamic>> nodeDefs = {};
-  Map<String, Map<String, dynamic>> providerInfos = {};
 
-  /// 存「已折叠」的组名，默认空集合即全部默认展开，刷新后也能保留手动折叠状态
+  /// 存「已折叠」的组名，默认空集合即全部默认展开，刷新后保留手动折叠状态
   final Set<String> collapsedGroups = {};
 
   bool isWaiting = true;
@@ -107,29 +103,15 @@ class _ProxiesViewState extends State<ProxiesView>
     throw Exception('页面已关闭');
   }
 
-  Future<Map<String, Map<String, dynamic>>> _fetchProxies(
-    int port,
-    String secret,
-  ) async {
+  Future<Map<String, dynamic>> _getJson(Uri uri, String secret) async {
     while (!_disposed) {
       try {
-        final res = await _get(
-          Uri.parse('http://127.0.0.1:$port/proxies'),
-          secret,
-        );
+        final res = await _get(uri, secret);
         final body = await res.transform(utf8.decoder).join();
 
         if (res.statusCode == 200) {
-          final jsonData = json.decode(body) as Map<String, dynamic>;
-          final raw = jsonData['proxies'];
-
-          if (raw is Map && raw.isNotEmpty) {
-            return {
-              for (final e in raw.entries)
-                if (e.value is Map)
-                  e.key.toString(): Map<String, dynamic>.from(e.value as Map),
-            };
-          }
+          final data = json.decode(body);
+          if (data is Map<String, dynamic>) return data;
         }
       } catch (_) {}
 
@@ -137,59 +119,6 @@ class _ProxiesViewState extends State<ProxiesView>
     }
 
     throw Exception('页面已关闭');
-  }
-
-  Future<Map<String, dynamic>> _fetchProviders(int port, String secret) async {
-    try {
-      final res = await _get(
-        Uri.parse('http://127.0.0.1:$port/providers/proxies'),
-        secret,
-      );
-      final body = await res.transform(utf8.decoder).join();
-      final jsonData = json.decode(body) as Map<String, dynamic>;
-      return (jsonData['providers'] as Map?)?.cast<String, dynamic>() ?? {};
-    } catch (_) {
-      return {};
-    }
-  }
-
-  /// 从 config.yaml 的 proxies 和各 proxy-providers 的 path 文件里收集节点静态配置（server/port/network 等）
-  Future<Map<String, Map<String, dynamic>>> _fetchNodeDefs(
-    Map<String, dynamic> config,
-  ) async {
-    final defs = <String, Map<String, dynamic>>{};
-
-    void addAll(dynamic list) {
-      if (list is! List) return;
-      for (final e in list) {
-        if (e is Map && e['name'] != null) {
-          defs[e['name'].toString()] = Map<String, dynamic>.from(e);
-        }
-      }
-    }
-
-    addAll(config['proxies']);
-
-    final providers = config['proxy-providers'];
-    if (providers is Map) {
-      for (final p in providers.values) {
-        if (p is! Map || p['path'] == null) continue;
-        final rawPath = p['path'].toString();
-        if (rawPath.isEmpty) continue;
-
-        final fullPath =
-            rawPath.startsWith('/')
-                ? rawPath
-                : '$mainPath/${rawPath.replaceFirst(RegExp(r'^\./'), '')}';
-
-        try {
-          final yaml = await yamlRead(fullPath);
-          addAll(yaml['proxies']);
-        } catch (_) {}
-      }
-    }
-
-    return defs;
   }
 
   Future<void> _refresh() {
@@ -202,79 +131,68 @@ class _ProxiesViewState extends State<ProxiesView>
     try {
       while (!_disposed) {
         try {
+          // 只从 data.yaml 读取连接 API 所需的端口/密钥和延迟配色超时，不读 config.yaml 或订阅文件
           final settings = await yamlRead(dataPath);
-          final port = int.parse(settings['port'].toString());
+          final port = settings['port'].toString();
           final secret = settings['secret']?.toString() ?? '';
           timeout = ((settings['testtimeout'] as num?)?.toInt() ?? 3000).clamp(
             1,
             1 << 30,
           );
 
-          // 只读取核心已有的状态与历史延迟，绝不调用延迟测试接口
-          final proxiesMap = await _fetchProxies(port, secret);
+          final base = 'http://127.0.0.1:$port';
+          final proxiesData = await _getJson(
+            Uri.parse('$base/proxies'),
+            secret,
+          );
           if (_disposed) return;
 
-          final config = await yamlRead(configPath);
-          final groupConfigs = <Map<String, dynamic>>[
-            for (final g in (config['proxy-groups'] as List? ?? []))
-              if (g is Map) Map<String, dynamic>.from(g),
-          ];
-
-          final names = <String>[
-            for (final g in groupConfigs)
-              if (g['name'] != null) g['name'].toString(),
-          ];
-
-          // 配置之外核心返回的非 GLOBAL 代理组也一并列出
-          for (final e in proxiesMap.entries) {
-            if (_groupTypes.contains(e.value['type']) &&
-                e.key != 'GLOBAL' &&
-                !names.contains(e.key)) {
-              names.add(e.key);
-            }
+          final rawProxies = proxiesData['proxies'];
+          if (rawProxies is! Map || rawProxies.isEmpty) {
+            await Future.delayed(const Duration(milliseconds: 500));
+            continue;
           }
 
-          final configByName = {
-            for (final g in groupConfigs) g['name'].toString(): g,
+          final proxiesMap = <String, Map<String, dynamic>>{
+            for (final e in rawProxies.entries)
+              if (e.value is Map)
+                e.key.toString(): Map<String, dynamic>.from(e.value as Map),
           };
+
+          // /group 直接返回核心按配置顺序排列的全部代理组（含 all、now、testUrl 等）
+          final groupData = await _getJson(Uri.parse('$base/group'), secret);
+          if (_disposed) return;
+
           final sections = <GroupSection>[
-            for (final name in names)
-              GroupSection(
-                configByName[name] ?? {'name': name},
-                proxiesMap[name] ?? {'name': name},
-                ((proxiesMap[name]?['all'] as List?) ??
-                        (configByName[name]?['proxies'] as List?) ??
-                        [])
-                    .map((e) => e.toString())
-                    .toList(),
-              ),
+            for (final item in (groupData['proxies'] as List? ?? []))
+              if (item is Map &&
+                  (item['name']?.toString() ?? '').isNotEmpty &&
+                  item['name'] != 'GLOBAL')
+                GroupSection(
+                  <String, dynamic>{
+                    ...proxiesMap[item['name']] ?? const {},
+                    ...Map<String, dynamic>.from(item),
+                  },
+                  ((item['all'] as List?) ?? [])
+                      .map((e) => e.toString())
+                      .toList(),
+                ),
           ];
 
           // 核心刚启动或 provider 还没拉完时组内成员会是空的，空名单继续等
-          if (sections.isNotEmpty &&
-              sections.any((g) => g.members.isNotEmpty)) {
-            final defs = await _fetchNodeDefs(config);
-            final rawProviders = await _fetchProviders(port, secret);
-
-            if (_disposed) return;
-
-            if (mounted) {
-              setState(() {
-                proxies = proxiesMap;
-                groups = sections;
-                nodeDefs = defs;
-                providerInfos = {
-                  for (final e in rawProviders.entries)
-                    if (e.value is Map)
-                      e.key.toString(): Map<String, dynamic>.from(
-                        e.value as Map,
-                      ),
-                };
-                isWaiting = false;
-              });
-            }
-            return;
+          if (sections.isEmpty || !sections.any((g) => g.members.isNotEmpty)) {
+            await Future.delayed(const Duration(milliseconds: 500));
+            continue;
           }
+
+          if (mounted) {
+            setState(() {
+              proxies = proxiesMap;
+              groups = sections;
+              isWaiting = false;
+            });
+          }
+          return;
         } catch (_) {}
 
         await Future.delayed(const Duration(milliseconds: 500));
@@ -292,12 +210,70 @@ class _ProxiesViewState extends State<ProxiesView>
     });
   }
 
-  int? _latestDelay(Map<String, dynamic> info) {
-    final h = info['history'];
-    if (h is List && h.isNotEmpty && h.last is Map) {
-      return ((h.last as Map)['delay'] as num?)?.toInt();
+  List _historyOf(Map entry) {
+    final h = entry['history'];
+    return h is List ? h : const [];
+  }
+
+  bool _hasPositiveDelay(List h) {
+    return h.any((e) => e is Map && ((e['delay'] as num?) ?? 0) > 0);
+  }
+
+  _PickedDelay _pickDelay(Map<String, dynamic> info, String groupTestUrl) {
+    bool? entryAlive(Map v) {
+      final a = v['alive'];
+      return a is bool ? a : null;
     }
-    return null;
+
+    bool entrySucceeded(Map v, List h) {
+      return v['alive'] == true || _hasPositiveDelay(h);
+    }
+
+    final extra = info['extra'];
+    if (extra is Map) {
+      // 1. 本组测速 URL 在 extra 中为存活
+      final exact = extra[groupTestUrl];
+      if (groupTestUrl.isNotEmpty && exact is Map) {
+        final h = _historyOf(exact);
+        if (entrySucceeded(exact, h)) {
+          return _PickedDelay(groupTestUrl, h, entryAlive(exact));
+        }
+      }
+
+      // 2. 其他测速 URL 的 extra 为存活（节点可能只被 provider 或其他组测过）
+      for (final e in extra.entries) {
+        if (e.value is Map) {
+          final v = e.value as Map;
+          final h = _historyOf(v);
+          if (entrySucceeded(v, h)) {
+            return _PickedDelay('${e.key}', h, entryAlive(v));
+          }
+        }
+      }
+
+      // 3. 本组测速 URL 有失败记录（显示超时而不是无记录）
+      if (groupTestUrl.isNotEmpty && exact is Map) {
+        final h = _historyOf(exact);
+        if (h.isNotEmpty) {
+          return _PickedDelay(groupTestUrl, h, entryAlive(exact));
+        }
+      }
+
+      // 4. 任意 extra 有记录
+      for (final e in extra.entries) {
+        if (e.value is Map) {
+          final v = e.value as Map;
+          final h = _historyOf(v);
+          if (h.isNotEmpty) {
+            return _PickedDelay('${e.key}', h, entryAlive(v));
+          }
+        }
+      }
+    }
+
+    // 5. extra 为空时回退顶层 history，此时按延迟是否大于 0 判断
+    final h = info['history'];
+    return _PickedDelay('默认 history', h is List ? h : const []);
   }
 
   Color _delayColor(BuildContext context, int? delay) {
@@ -348,7 +324,9 @@ class _ProxiesViewState extends State<ProxiesView>
       if (skip.contains(e.key)) continue;
       final v = e.value;
       if (v is String) {
-        if (v.isNotEmpty) tags.add(_tag(context, '${e.key}: $v'));
+        if (v.isNotEmpty) {
+          tags.add(_tag(context, '${e.key}: $v'));
+        }
       } else if (v is num || v is bool) {
         tags.add(_tag(context, '${e.key}: $v'));
       }
@@ -372,26 +350,57 @@ class _ProxiesViewState extends State<ProxiesView>
     );
   }
 
-  String _providerSummary(Map<String, dynamic> p) {
-    final parts = <String>[];
-    if (p['vehicleType'] != null) parts.add('类型: ${p['vehicleType']}');
+  List<Widget> _extraBlocks(
+    BuildContext context,
+    dynamic extra,
+    String groupTestUrl,
+  ) {
+    if (extra is! Map || extra.isEmpty) return const [];
 
-    final updated = DateTime.tryParse('${p['updatedAt']}');
-    if (updated != null && updated.year > 1) {
-      final l = updated.toLocal();
-      final date =
-          '${l.year}-${l.month.toString().padLeft(2, '0')}-${l.day.toString().padLeft(2, '0')}';
-      parts.add('更新: $date ${_formatTime(p['updatedAt'])}');
+    final cs = Theme.of(context).colorScheme;
+    final blocks = <Widget>[];
+
+    for (final e in extra.entries) {
+      if (e.value is! Map) continue;
+      final v = Map<String, dynamic>.from(e.value as Map);
+      final h = _historyOf(v);
+      final alive = v['alive'];
+      final moreTags = _scalarTags(context, v, const {'alive', 'history'});
+
+      blocks.add(const SizedBox(height: 8));
+      blocks.add(
+        Text(
+          '${e.key}${e.key == groupTestUrl ? '（本组测速地址）' : ''}',
+          style: TextStyle(
+            fontSize: 11,
+            color: cs.secondary,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      );
+      blocks.add(const SizedBox(height: 4));
+      blocks.add(
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            if (alive != null)
+              _tag(
+                context,
+                'extra alive: $alive',
+                color: alive == true ? cs.primary : cs.error,
+              ),
+            ...moreTags,
+          ],
+        ),
+      );
+      if (h.isNotEmpty) {
+        blocks.add(const SizedBox(height: 4));
+        blocks.add(_historyChips(context, h));
+      }
     }
 
-    if (p['testUrl'] != null && '${p['testUrl']}'.isNotEmpty) {
-      parts.add('测速地址: ${p['testUrl']}');
-    }
-    if (p['expectedStatus'] != null && '${p['expectedStatus']}'.isNotEmpty) {
-      parts.add('期望状态码: ${p['expectedStatus']}');
-    }
-
-    return parts.join('  ');
+    return blocks;
   }
 
   Widget _buildGroupHeader(BuildContext context, GroupSection group) {
@@ -399,61 +408,29 @@ class _ProxiesViewState extends State<ProxiesView>
     final isCollapsed = collapsedGroups.contains(group.name);
     final members = group.members;
     final now = group.info['now']?.toString() ?? '';
+    final groupTestUrl = group.testUrl;
 
     final aliveCount =
-        members.where((m) => proxies[m]?['alive'] == true).length;
+        members.where((m) {
+          final info = proxies[m];
+          return info != null && _pickDelay(info, groupTestUrl).isAlive;
+        }).length;
     final t =
         members.isEmpty ? 0.0 : (aliveCount / members.length).clamp(0.0, 1.0);
     final aliveColor = Color.lerp(cs.error, cs.primary, t)!;
 
-    // 组配置字段（除 name/proxies 外全部展示，use 等列表拼成一行）
-    final configFields = <String, dynamic>{};
-    for (final e in group.config.entries) {
-      if (e.key == 'name' || e.key == 'proxies') continue;
-      final v = e.value;
-      if (v is List) {
-        if (v.isNotEmpty) configFields[e.key] = v.join(', ');
-      } else {
-        configFields[e.key] = v;
-      }
-    }
-
-    final configuredProxies = group.config['proxies'] as List?;
-    if (configuredProxies != null && configuredProxies.isNotEmpty) {
-      configFields['指定节点数'] = configuredProxies.length;
-    }
-
-    final skipInfo = <String>{
-      'name',
-      'type',
-      'alive',
-      'all',
-      'now',
-      'history',
-      'extra',
-      'icon',
-      'id',
-      'hidden',
-      ...group.config.keys,
-      if (group.config.containsKey('url')) 'testUrl',
-      if (group.config.containsKey('expected-status')) 'expectedStatus',
-    };
-
     final tags = <Widget>[
-      if (group.info['alive'] != null)
-        _tag(
-          context,
-          'alive: ${group.info['alive']}',
-          color: group.info['alive'] == true ? cs.primary : cs.error,
-        ),
-      ..._scalarTags(context, configFields, const {}),
-      ..._scalarTags(context, group.info, skipInfo),
+      ..._scalarTags(context, group.info, const {
+        'name',
+        'id',
+        'type',
+        'alive',
+        'all',
+        'now',
+        'history',
+        'extra',
+      }),
     ];
-
-    final useNames =
-        ((group.config['use'] as List?) ?? [])
-            .map((e) => e.toString())
-            .toList();
 
     return Card(
       margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -495,9 +472,12 @@ class _ProxiesViewState extends State<ProxiesView>
                   const SizedBox(height: 6),
                   Text(
                     [
-                      '类型: ${group.info['type'] ?? group.config['type'] ?? '-'}',
-                      '${members.length} 个节点',
-                      if (now.isNotEmpty) '当前: $now',
+                      if (group.info['type'] != null)
+                        '类型: ${group.info['type']}',
+                      if (group.info['alive'] != null)
+                        'alive: ${group.info['alive']}',
+                      '${members.length} 个成员',
+                      if (now.isNotEmpty) 'now: $now',
                     ].join(' · '),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
@@ -513,19 +493,12 @@ class _ProxiesViewState extends State<ProxiesView>
                 children: [
                   if (tags.isNotEmpty)
                     Wrap(spacing: 6, runSpacing: 6, children: tags),
-                  for (final pName in useNames)
-                    if (providerInfos[pName] != null) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        'Provider $pName: ${_providerSummary(providerInfos[pName]!)}',
-                        style: TextStyle(fontSize: 11, color: cs.secondary),
-                      ),
-                    ],
                   if (group.info['history'] is List &&
                       (group.info['history'] as List).isNotEmpty) ...[
                     const SizedBox(height: 6),
                     _historyChips(context, group.info['history'] as List),
                   ],
+                  ..._extraBlocks(context, group.info['extra'], groupTestUrl),
                 ],
               ),
             ),
@@ -537,60 +510,45 @@ class _ProxiesViewState extends State<ProxiesView>
   Widget _buildNodeCard(BuildContext context, GroupSection group, String name) {
     final cs = Theme.of(context).colorScheme;
     final info = proxies[name] ?? <String, dynamic>{};
-    final def = nodeDefs[name] ?? <String, dynamic>{};
     final isCurrent = group.info['now']?.toString() == name;
     final isGroupNode = info['all'] is List;
-    final delay = _latestDelay(info);
-    final delayColor = _delayColor(context, delay);
-    final alive = info['alive'] as bool?;
 
-    final dotColor =
-        alive == true ? cs.primary : (alive == false ? cs.error : cs.outline);
+    final picked = _pickDelay(info, group.testUrl);
+    final delay = picked.latestDelay;
+    final isAlive = picked.isAlive;
+    final delayColor =
+        delay == null
+            ? cs.outline
+            : (isAlive ? _delayColor(context, delay) : cs.error);
 
     final tags = <Widget>[
-      _tag(context, 'type: ${info['type'] ?? def['type'] ?? '-'}'),
-      if (alive != null)
-        _tag(context, 'alive: $alive', color: alive ? cs.primary : cs.error),
+      if (info['type'] != null) _tag(context, 'type: ${info['type']}'),
+      if (info['alive'] != null)
+        _tag(
+          context,
+          '顶层 alive: ${info['alive']}',
+          color: info['alive'] == true ? cs.primary : cs.error,
+        ),
       ..._scalarTags(context, info, const {
         'name',
+        'id',
         'type',
         'alive',
         'history',
         'extra',
-        'icon',
-        'id',
         'now',
         'all',
-        'routing-mark',
       }),
-      if ((info['routing-mark'] as num? ?? 0) != 0)
-        _tag(context, 'routing-mark: ${info['routing-mark']}'),
+      if (info['now'] != null) _tag(context, 'now: ${info['now']}'),
+      if (info['all'] is List)
+        _tag(context, 'all 成员数: ${(info['all'] as List).length}'),
     ];
 
-    if (info['now'] != null) tags.add(_tag(context, 'now: ${info['now']}'));
-    if (info['all'] is List) {
-      tags.add(_tag(context, '成员数: ${(info['all'] as List).length}'));
-    }
-
-    if (def.isNotEmpty) {
-      if (def['server'] != null) {
-        tags.add(
-          _tag(
-            context,
-            '地址: ${def['server']}${def['port'] != null ? ':${def['port']}' : ''}',
-          ),
-        );
-      }
-
-      final defFields = <String, dynamic>{
-        for (final k in _defKeys)
-          if (k != 'type' && def[k] != null) k: def[k],
-      };
-      tags.addAll(_scalarTags(context, defFields, const {}));
-    }
-
-    final history = info['history'];
-    final extra = info['extra'];
+    final topHistory = info['history'];
+    final showTopHistory =
+        topHistory is List &&
+        topHistory.isNotEmpty &&
+        !identical(topHistory, picked.history);
 
     return Card(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -610,7 +568,7 @@ class _ProxiesViewState extends State<ProxiesView>
               children: [
                 Padding(
                   padding: const EdgeInsets.only(top: 5, right: 8),
-                  child: Icon(Icons.circle, size: 10, color: dotColor),
+                  child: Icon(Icons.circle, size: 10, color: delayColor),
                 ),
                 Expanded(
                   child: Text(
@@ -627,8 +585,17 @@ class _ProxiesViewState extends State<ProxiesView>
                     child: _tag(context, '当前', color: cs.primary),
                   ),
                 if (!isGroupNode)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: _tag(
+                      context,
+                      isAlive ? 'alive: true' : 'alive: false',
+                      color: isAlive ? cs.primary : cs.error,
+                    ),
+                  ),
+                if (!isGroupNode)
                   Text(
-                    delay == null ? '未测速' : (delay <= 0 ? '超时' : '$delay ms'),
+                    delay == null ? '无记录' : (delay <= 0 ? '超时' : '$delay ms'),
                     style: TextStyle(
                       color: delayColor,
                       fontWeight: FontWeight.bold,
@@ -638,33 +605,25 @@ class _ProxiesViewState extends State<ProxiesView>
             ),
             const SizedBox(height: 8),
             Wrap(spacing: 6, runSpacing: 6, children: tags),
-            if (history is List && history.isNotEmpty) ...[
+            if (!isGroupNode && picked.history.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(
-                '历史延迟（共 ${history.length} 次，最近 5 次）',
+                '参考延迟记录 · 来源: ${picked.label}（共 ${picked.history.length} 次，最近 5 次）',
                 style: TextStyle(fontSize: 11, color: cs.secondary),
               ),
               const SizedBox(height: 4),
-              _historyChips(context, history),
+              _historyChips(context, picked.history),
             ],
-            if (extra is Map && extra.isNotEmpty)
-              for (final e in extra.entries) ...[
-                const SizedBox(height: 8),
-                Text(
-                  '${e.key}${e.value is Map ? '  (alive: ${(e.value as Map)['alive']})' : ''}',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: cs.secondary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                if (e.value is Map &&
-                    (e.value as Map)['history'] is List &&
-                    ((e.value as Map)['history'] as List).isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  _historyChips(context, (e.value as Map)['history'] as List),
-                ],
-              ],
+            if (showTopHistory) ...[
+              const SizedBox(height: 8),
+              Text(
+                '顶层 history（共 ${topHistory.length} 次，最近 5 次）',
+                style: TextStyle(fontSize: 11, color: cs.secondary),
+              ),
+              const SizedBox(height: 4),
+              _historyChips(context, topHistory),
+            ],
+            ..._extraBlocks(context, info['extra'], group.testUrl),
           ],
         ),
       ),
