@@ -8,7 +8,7 @@ flutter_native_splash:
   image: assets/aaa.png
   android: true
   ios: false
-version: 2.3.2-adbb39+21
+version: 2.3.3-389bd1+23
 environment:
   sdk: ^3.7.2
 
