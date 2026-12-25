@@ -46,8 +46,8 @@ class _ProxiesViewState extends State<ProxiesView>
   List<GroupSection> groups = [];
   Map<String, Map<String, dynamic>> nodes = {};
 
-  /// 存「已折叠」的组名，默认空集合即全部默认展开，刷新后保留手动折叠状态
-  final Set<String> collapsedGroups = {};
+  /// 存「已展开」的组名，默认空集合即全部默认折叠，刷新后保留手动展开状态
+  final Set<String> expandedGroups = {};
 
   bool isWaiting = true;
   bool isRefreshing = false;
@@ -200,8 +200,8 @@ class _ProxiesViewState extends State<ProxiesView>
 
   void _toggleGroup(String name) {
     setState(() {
-      if (!collapsedGroups.remove(name)) {
-        collapsedGroups.add(name);
+      if (!expandedGroups.remove(name)) {
+        expandedGroups.add(name);
       }
     });
   }
@@ -354,7 +354,7 @@ class _ProxiesViewState extends State<ProxiesView>
 
   Widget _buildGroupHeader(BuildContext context, GroupSection group) {
     final cs = Theme.of(context).colorScheme;
-    final isCollapsed = collapsedGroups.contains(group.name);
+    final isCollapsed = !expandedGroups.contains(group.name);
     final members = group.members;
     final now = group.info['now']?.toString() ?? '';
     final groupTestUrl = group.testUrl;
@@ -593,7 +593,7 @@ class _ProxiesViewState extends State<ProxiesView>
     final entries = <Object>[];
     for (final g in groups) {
       entries.add(_HeaderEntry(g));
-      if (!collapsedGroups.contains(g.name)) {
+      if (expandedGroups.contains(g.name)) {
         for (final m in g.members) {
           entries.add(_NodeEntry(g, m));
         }
