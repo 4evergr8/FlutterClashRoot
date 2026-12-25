@@ -141,7 +141,8 @@ proxy-providers:
 - `path`使用相对路径,基准目录是核心的`-d`目录,即模块根目录
 - 切换订阅时,若`data.yaml`中设置了`secret`,会一并写入本文件的`secret`字段;未设置则不写入
 - 分应用分流的名单写入本文件的`tun`段(`include-package`白名单 / `exclude-package`黑名单),保存后自动重启核心
-- 节点页数据全部来自核心API(`/group`、`/proxies`),不读取`config.yaml`或订阅文件,不调用测速接口;
+- 节点页组信息来自核心API(`/group`),节点详情取自`/providers/proxies`各provider的`proxies`数组,不请求`/proxies`,不读取订阅文件中的节点信息,不调用测速接口;
+  `/group`组顺序随机,组顺序按`config.yaml`的`proxy-groups`组名排列;
   存活与延迟只取`extra`中本组测速链接对应记录的`alive`和`history`(无该链接记录显示未测且不计入存活),请求失败或核心未就绪时自动重试,支持下拉刷新与右下角刷新按钮手动重试
 
 ## 编译
