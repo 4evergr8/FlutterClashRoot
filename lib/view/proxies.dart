@@ -33,27 +33,6 @@ class _NodeEntry {
   _NodeEntry(this.group, this.name);
 }
 
-/// 与 WebUI 对齐：优先取当前组测速 URL 在 extra 里的成功记录，其次任意 extra 成功记录，
-/// 再其次已失败的 extra 记录，最后才回退顶层 history（顶层 alive 只代表最后一次任意 URL 测试，不可直接用于存活统计）
-class _PickedDelay {
-  final String label;
-  final List history;
-  final bool? alive;
-
-  _PickedDelay(this.label, this.history, [this.alive]);
-
-  int? get latestDelay {
-    if (history.isEmpty || history.last is! Map) return null;
-    return ((history.last as Map)['delay'] as num?)?.toInt();
-  }
-
-  bool get isAlive {
-    if (alive != null) return alive!;
-    final d = latestDelay;
-    return d != null && d > 0;
-  }
-}
-
 class _ProxiesViewState extends State<ProxiesView>
     with AutomaticKeepAliveClientMixin {
   @override
@@ -215,65 +194,18 @@ class _ProxiesViewState extends State<ProxiesView>
     return h is List ? h : const [];
   }
 
-  bool _hasPositiveDelay(List h) {
-    return h.any((e) => e is Map && ((e['delay'] as num?) ?? 0) > 0);
-  }
-
-  _PickedDelay _pickDelay(Map<String, dynamic> info, String groupTestUrl) {
-    bool? entryAlive(Map v) {
-      final a = v['alive'];
-      return a is bool ? a : null;
-    }
-
-    bool entrySucceeded(Map v, List h) {
-      return v['alive'] == true || _hasPositiveDelay(h);
-    }
-
+  /// 只取当前组测速链接在 extra 里的记录，不做跨链接、顶层 alive 或延迟回退
+  ({bool? alive, List history}) _linkState(
+    Map<String, dynamic> info,
+    String groupTestUrl,
+  ) {
     final extra = info['extra'];
-    if (extra is Map) {
-      // 1. 本组测速 URL 在 extra 中为存活
-      final exact = extra[groupTestUrl];
-      if (groupTestUrl.isNotEmpty && exact is Map) {
-        final h = _historyOf(exact);
-        if (entrySucceeded(exact, h)) {
-          return _PickedDelay(groupTestUrl, h, entryAlive(exact));
-        }
-      }
+    final entry =
+        groupTestUrl.isNotEmpty && extra is Map ? extra[groupTestUrl] : null;
+    if (entry is! Map) return (alive: null, history: const []);
 
-      // 2. 其他测速 URL 的 extra 为存活（节点可能只被 provider 或其他组测过）
-      for (final e in extra.entries) {
-        if (e.value is Map) {
-          final v = e.value as Map;
-          final h = _historyOf(v);
-          if (entrySucceeded(v, h)) {
-            return _PickedDelay('${e.key}', h, entryAlive(v));
-          }
-        }
-      }
-
-      // 3. 本组测速 URL 有失败记录（显示超时而不是无记录）
-      if (groupTestUrl.isNotEmpty && exact is Map) {
-        final h = _historyOf(exact);
-        if (h.isNotEmpty) {
-          return _PickedDelay(groupTestUrl, h, entryAlive(exact));
-        }
-      }
-
-      // 4. 任意 extra 有记录
-      for (final e in extra.entries) {
-        if (e.value is Map) {
-          final v = e.value as Map;
-          final h = _historyOf(v);
-          if (h.isNotEmpty) {
-            return _PickedDelay('${e.key}', h, entryAlive(v));
-          }
-        }
-      }
-    }
-
-    // 5. extra 为空时回退顶层 history，此时按延迟是否大于 0 判断
-    final h = info['history'];
-    return _PickedDelay('默认 history', h is List ? h : const []);
+    final a = entry['alive'];
+    return (alive: a is bool ? a : null, history: _historyOf(entry));
   }
 
   Color _delayColor(BuildContext context, int? delay) {
@@ -413,7 +345,7 @@ class _ProxiesViewState extends State<ProxiesView>
     final aliveCount =
         members.where((m) {
           final info = proxies[m];
-          return info != null && _pickDelay(info, groupTestUrl).isAlive;
+          return info != null && _linkState(info, groupTestUrl).alive == true;
         }).length;
     final t =
         members.isEmpty ? 0.0 : (aliveCount / members.length).clamp(0.0, 1.0);
@@ -475,7 +407,7 @@ class _ProxiesViewState extends State<ProxiesView>
                       if (group.info['type'] != null)
                         '类型: ${group.info['type']}',
                       if (group.info['alive'] != null)
-                        'alive: ${group.info['alive']}',
+                        '组 alive: ${group.info['alive']}',
                       '${members.length} 个成员',
                       if (now.isNotEmpty) 'now: $now',
                     ].join(' · '),
@@ -513,13 +445,16 @@ class _ProxiesViewState extends State<ProxiesView>
     final isCurrent = group.info['now']?.toString() == name;
     final isGroupNode = info['all'] is List;
 
-    final picked = _pickDelay(info, group.testUrl);
-    final delay = picked.latestDelay;
-    final isAlive = picked.isAlive;
-    final delayColor =
-        delay == null
-            ? cs.outline
-            : (isAlive ? _delayColor(context, delay) : cs.error);
+    final link = _linkState(info, group.testUrl);
+    final linkAlive = link.alive;
+    final linkHistory = link.history;
+    final delay =
+        linkHistory.isEmpty || linkHistory.last is! Map
+            ? null
+            : ((linkHistory.last as Map)['delay'] as num?)?.toInt();
+    final aliveBadgeColor =
+        linkAlive == null ? cs.outline : (linkAlive ? cs.primary : cs.error);
+    final delayColor = _delayColor(context, delay);
 
     final tags = <Widget>[
       if (info['type'] != null) _tag(context, 'type: ${info['type']}'),
@@ -548,7 +483,7 @@ class _ProxiesViewState extends State<ProxiesView>
     final showTopHistory =
         topHistory is List &&
         topHistory.isNotEmpty &&
-        !identical(topHistory, picked.history);
+        !identical(topHistory, linkHistory);
 
     return Card(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -568,7 +503,7 @@ class _ProxiesViewState extends State<ProxiesView>
               children: [
                 Padding(
                   padding: const EdgeInsets.only(top: 5, right: 8),
-                  child: Icon(Icons.circle, size: 10, color: delayColor),
+                  child: Icon(Icons.circle, size: 10, color: aliveBadgeColor),
                 ),
                 Expanded(
                   child: Text(
@@ -589,8 +524,10 @@ class _ProxiesViewState extends State<ProxiesView>
                     padding: const EdgeInsets.only(right: 8),
                     child: _tag(
                       context,
-                      isAlive ? 'alive: true' : 'alive: false',
-                      color: isAlive ? cs.primary : cs.error,
+                      linkAlive == null
+                          ? '未测'
+                          : (linkAlive ? 'alive: true' : 'alive: false'),
+                      color: aliveBadgeColor,
                     ),
                   ),
                 if (!isGroupNode)
@@ -605,14 +542,14 @@ class _ProxiesViewState extends State<ProxiesView>
             ),
             const SizedBox(height: 8),
             Wrap(spacing: 6, runSpacing: 6, children: tags),
-            if (!isGroupNode && picked.history.isNotEmpty) ...[
+            if (!isGroupNode && linkHistory.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(
-                '参考延迟记录 · 来源: ${picked.label}（共 ${picked.history.length} 次，最近 5 次）',
+                '本组测速链接记录 · ${group.testUrl}（共 ${linkHistory.length} 次，最近 5 次）',
                 style: TextStyle(fontSize: 11, color: cs.secondary),
               ),
               const SizedBox(height: 4),
-              _historyChips(context, picked.history),
+              _historyChips(context, linkHistory),
             ],
             if (showTopHistory) ...[
               const SizedBox(height: 8),
