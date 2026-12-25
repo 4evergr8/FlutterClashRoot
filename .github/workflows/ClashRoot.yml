@@ -77,12 +77,14 @@ jobs:
           curl -L -o ClashRoot/geoip.dat https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat
           curl -L -o ClashRoot/geosite.dat https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat
 
-      - name: 下载最新版本Clash
+      - name: 下载最新版本Smart内核
         run: |
-          RELEASE_JSON=$(curl -s https://api.github.com/repos/MetaCubeX/mihomo/releases/latest)
-          CLASH_URL=$(echo "$RELEASE_JSON" | grep -oP '"browser_download_url": "\K.*?mihomo-android-arm64-v8-v[0-9]+\.[0-9]+\.[0-9]+\.gz(?=")' | head -n 1)
-          echo "Downloading Clash: $CLASH_URL"
-          curl -L -o ClashRoot/clash.gz "$CLASH_URL"
+          set -e
+          RELEASE_JSON=$(curl -fLs https://api.github.com/repos/vernesong/mihomo/releases/tags/Prerelease-Alpha)
+          CLASH_URL=$(echo "$RELEASE_JSON" | grep -oP '"browser_download_url": "\K.*?mihomo-android-arm64-v8-alpha-smart-[a-z0-9]+\.gz(?=")' | head -n 1)
+          test -n "$CLASH_URL"
+          echo "Downloading Smart Clash: $CLASH_URL"
+          curl -fL -o ClashRoot/clash.gz "$CLASH_URL"
           gunzip -f ClashRoot/clash.gz
           chmod +x ClashRoot/clash
 
