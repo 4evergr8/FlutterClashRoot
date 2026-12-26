@@ -101,10 +101,6 @@ subscriptions:
     #订阅套餐总量(来自服务商)
     expire: 1775696117
     #订阅到期时间(来自服务商)
-    count: 0
-    #最近一次测速的节点总数
-    alive: 0
-    #最近一次测速中延迟低于testtimeout的节点数
     favorite: true
     #是否收藏订阅,收藏的订阅会被置顶
     select: true
