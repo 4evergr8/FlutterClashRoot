@@ -74,7 +74,7 @@ jobs:
       - name: 下载 GeoIP 和 Geosite
         run: |
           mkdir -p ClashRoot
-          curl -L -o ClashRoot/Country.mmdb https://raw.githubusercontent.com/Loyalsoldier/geoip/release/Country.mmdb
+          curl -L -o ClashRoot/geoip.metadb https://raw.githubusercontent.com/Loyalsoldier/geoip/release/Country.mmdb
           curl -L -o ClashRoot/geosite.dat https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat
 
       - name: 下载最新版本Smart内核
