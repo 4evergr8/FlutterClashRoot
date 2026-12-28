@@ -24,35 +24,51 @@
 - [配置说明](#配置说明)
 - [编译](#编译)
 - [引用](#引用)
+- [更新日志](CHANGELOG.md)
 
 ## 主要功能
 
+- 底部三栏导航：概览 / 分流 / 控制，Material 3 风格，顶栏可一键切换浅色 / 深色模式（默认跟随系统）
+- 概览页集成内核状态卡（运行状态、TUN 设备 / 协议栈 / DNS 模式、控制端口、PID、内存占用与一键启停开关）
 - 磁贴控制核心启停
-- 分应用代理,支持白名单和黑名单模式
-- 批量添加Clash订阅
-- 删除订阅
-- 切换订阅
-- 批量更新订阅
-- 从响应头自动获取订阅名称和流量信息
+- 分应用代理，支持白名单（`include-package`）和黑名单（`exclude-package`）模式，支持仅看已选与长按复制包名
+- 概览页内管理订阅：批量添加 Clash 订阅、点按卡片切换订阅、星标收藏置顶、删除、单个刷新与下拉批量更新
+- 从响应头自动获取订阅名称和流量信息，卡片展示流量进度条、到期时间与上次更新时间
 - 订阅更新时间取自订阅文件的修改时间
-- 按代理组查看全部节点的状态信息(存活状态、历史延迟、协议参数等),代理组默认折叠、可展开,不主动触发测速
-- 查看核心状态、测试配置文件
+- 概览页底部常驻「WebUI」「添加订阅」快捷按钮，单手操作即可触达
+- 查看核心进程状态与内存指标、查看并导出内核日志、测试配置文件
+- 节点与延迟信息可通过「WebUI」查看（App 内不再单独设节点列表页）
 
 ## Screenshots
 
 <table>
   <tr>
-    <td width="25%"><img src="./assets/1.jpg" width="100%"></td>
-    <td width="25%"><img src="./assets/2.jpg" width="100%"></td>
-    
-   
+    <td width="33%" align="center">
+      <img src="./assets/overview-dark.jpg" width="100%" alt="概览 - 深色模式"><br>
+      <sub>概览（深色）</sub>
+    </td>
+    <td width="33%" align="center">
+      <img src="./assets/split-dark.jpg" width="100%" alt="分流 - 深色模式"><br>
+      <sub>分流（深色）</sub>
+    </td>
+    <td width="33%" align="center">
+      <img src="./assets/control-dark.jpg" width="100%" alt="控制 - 深色模式"><br>
+      <sub>控制（深色）</sub>
+    </td>
   </tr>
-</table>
-<table>
   <tr>
-<td width="25%"><img src="./assets/3.jpg" width="100%"></td>
-    <td width="25%"><img src="./assets/4.jpg" width="100%"></td>
-
+    <td width="33%" align="center">
+      <img src="./assets/overview-light.jpg" width="100%" alt="概览 - 浅色模式"><br>
+      <sub>概览（浅色）</sub>
+    </td>
+    <td width="33%" align="center">
+      <img src="./assets/split-light.jpg" width="100%" alt="分流 - 浅色模式"><br>
+      <sub>分流（浅色）</sub>
+    </td>
+    <td width="33%" align="center">
+      <img src="./assets/control-light.jpg" width="100%" alt="控制 - 浅色模式"><br>
+      <sub>控制（浅色）</sub>
+    </td>
   </tr>
 </table>  
 
@@ -62,7 +78,7 @@
 2. 在KernelSU内安装ClashRoot.zip,授予ClashRoot应用root权限,重启设备
 3. 由于每次构建会生成不同的签名,只有开启核心破解后才能更新app,无法更新请前往模块目录手动安装apk
 4. 添加订阅后点击订阅卡片选中它,软件会把该订阅的链接与文件路径写入`config.yaml`的`proxy-providers`,并重启核心
-5. **首次安装必须先选中一次订阅**:模块内置的`config.yaml`里provider没有url,未选中过订阅时核心拿不到节点,节点页会一直等待
+5. **首次安装必须先选中一次订阅**:模块内置的`config.yaml`里provider没有url,未选中过订阅时核心拿不到可用节点
 6. 前往WebUI观察运行情况
 
 ## 配置说明
@@ -137,9 +153,6 @@ proxy-providers:
 - `path`使用相对路径,基准目录是核心的`-d`目录,即模块根目录
 - 切换订阅时,若`data.yaml`中设置了`secret`,会一并写入本文件的`secret`字段;未设置则不写入
 - 分应用分流的名单写入本文件的`tun`段(`include-package`白名单 / `exclude-package`黑名单),保存后自动重启核心
-- 节点页组信息来自核心API(`/group`),节点详情取自`/providers/proxies`各provider的`proxies`数组,不请求`/proxies`,不读取订阅文件中的节点信息,不调用测速接口;
-  `/group`组顺序随机,组顺序按`config.yaml`的`proxy-groups`组名排列;
-  存活与延迟只取`extra`中本组测速链接对应记录的`alive`和`history`(无该链接记录显示未测且不计入存活),请求失败或核心未就绪时自动重试,支持下拉刷新与右下角刷新按钮手动重试
 
 ## 编译
 
