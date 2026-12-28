@@ -587,7 +587,7 @@ class _OverviewViewState extends State<OverviewView>
       child: InkWell(
         onTap: () => _subscriptionsSwitch(sub['id'].toString()),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 6, 10, 12),
+          padding: const EdgeInsets.fromLTRB(14, 10, 10, 24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -612,12 +612,6 @@ class _OverviewViewState extends State<OverviewView>
                   IconButton(
                     tooltip: favorite ? '取消收藏' : '收藏置顶',
                     visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    style: IconButton.styleFrom(
-                      minimumSize: const Size(32, 32),
-                      maximumSize: const Size(32, 32),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
                     icon: Icon(
                       favorite ? Icons.star : Icons.star_border,
                       size: 22,
@@ -626,12 +620,6 @@ class _OverviewViewState extends State<OverviewView>
                     onPressed: () => _toggleFavorite(sub),
                   ),
                   PopupMenuButton<int>(
-                    padding: EdgeInsets.zero,
-                    style: IconButton.styleFrom(
-                      minimumSize: const Size(32, 32),
-                      maximumSize: const Size(32, 32),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
                     icon: Icon(Icons.more_vert, size: 20, color: fg),
                     onSelected: (v) => _onMenuSelected(v, sub),
                     itemBuilder:
