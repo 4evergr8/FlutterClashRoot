@@ -107,18 +107,19 @@ class _SubscriptionViewState extends State<SubscriptionView> with AutomaticKeepA
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    final subs = data['subscriptions'] as List?;
     return Scaffold(
       appBar: AppBar(title: const Text('订阅')),
-      body: RefreshIndicator(
+      body: subs == null ? null : RefreshIndicator(
         onRefresh: _subscriptionsRefresh,
         child: ListView.builder(
           padding: const EdgeInsets.all(16),
-          itemCount: data['subscriptions'].length + 1, // 👈 多一个
+          itemCount: subs.length + 1, // 👈 多一个
           itemBuilder: (context, index) {
-            if (index == data['subscriptions'].length) {
+            if (index == subs.length) {
               return const SizedBox(height: 100); // 👈 底部空白
             }
-            final sub = data['subscriptions'][index];
+            final sub = subs[index];
             final totalValue = sub['total'] as int;
 
             int scale(int value) {
