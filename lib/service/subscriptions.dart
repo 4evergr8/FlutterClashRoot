@@ -244,6 +244,7 @@ Future<Map<String, dynamic>> subscriptionsAdd(Map<String, dynamic> data, String 
 
   for (var r in results) {
     if (r != null) {
+      r['new'] = true;
       list.add(r);
     }
   }
