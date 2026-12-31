@@ -98,6 +98,7 @@ class _OverviewViewState extends State<OverviewView>
       setState(() {
         for (final s in data['subscriptions']) {
           s['select'] = s['id'] == id;
+          if (s['id'] == id) s.remove('new');
         }
       });
       await subscriptionsSwitch(id);
@@ -597,6 +598,16 @@ class _OverviewViewState extends State<OverviewView>
                     Icon(Icons.check_circle, size: 19, color: cs.primary),
                     const SizedBox(width: 6),
                   ],
+                  if (sub['new'] == true)
+                    Container(
+                      width: 8,
+                      height: 8,
+                      margin: const EdgeInsets.only(right: 6),
+                      decoration: const BoxDecoration(
+                        color: Colors.red,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
                   Expanded(
                     child: Text(
                       '${sub['label']}',
