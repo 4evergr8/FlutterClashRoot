@@ -4,6 +4,7 @@ import 'package:clashroot/service/control.dart';
 import 'package:clashroot/service/path.dart';
 import 'package:clashroot/service/subscriptions.dart';
 import 'package:clashroot/service/yaml.dart';
+import 'package:clashroot/view/preview.dart';
 import 'package:clashroot/widget.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -242,6 +243,12 @@ class _OverviewViewState extends State<OverviewView>
       case 3:
         await Clipboard.setData(ClipboardData(text: sub['link']));
         showSnackBarGlobal('success', '链接已复制');
+        break;
+      case 4:
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => ProxyPreviewView(sub: sub)),
+        );
         break;
     }
   }
@@ -662,6 +669,16 @@ class _OverviewViewState extends State<OverviewView>
                                 Icon(Icons.copy, size: 18),
                                 SizedBox(width: 8),
                                 Text('复制'),
+                              ],
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 4,
+                            child: Row(
+                              children: [
+                                Icon(Icons.visibility_outlined, size: 18),
+                                SizedBox(width: 8),
+                                Text('预览'),
                               ],
                             ),
                           ),
