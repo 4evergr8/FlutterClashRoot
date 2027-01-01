@@ -116,7 +116,6 @@ Future<Map<String, dynamic>> subscriptionsLoad([Map<String, dynamic>? input]) as
 
 Future<void> subscriptionsSwitch(String id) async {
   final data = await yamlRead(dataPath);
-  final sub = (data['subscriptions'] as List).firstWhere((e) => e['id'] == id);
 
   final config = await yamlRead(configPath);
 
@@ -128,18 +127,25 @@ Future<void> subscriptionsSwitch(String id) async {
 
   final providers = Map<String, dynamic>.from(config['proxy-providers'] ?? {});
 
-  if (providers.isEmpty) {
-    throw Exception('config.yaml 中没有 proxy-providers');
+  final template = providers['provider'];
+  if (template == null) {
+    throw Exception('config.yaml 中没有 provider');
   }
 
-  final name = providers.keys.first;
-  final provider = Map<String, dynamic>.from(providers[name] ?? {});
+  final list = (data['subscriptions'] as List).map((e) => Map<String, dynamic>.from(e)).toList();
+  final selected = list.firstWhere((e) => e['id'] == id);
+  final others = list.where((e) => e['id'] != id).toList();
 
-  provider['url'] = sub['link'];
-  provider['path'] = './config/$id.yaml';
+  Map<String, dynamic> build(Map<String, dynamic> sub) => {
+    ...Map<String, dynamic>.from(template as Map),
+    'url': sub['link'],
+    'path': './config/${sub['id']}.yaml',
+  };
 
-  providers[name] = provider;
-  config['proxy-providers'] = providers;
+  config['proxy-providers'] = <String, dynamic>{
+    'provider': build(selected),
+    for (var i = 0; i < others.length; i++) 'provider${i + 1}': build(others[i]),
+  };
 
   // 分流配置以 data.yaml 顶层的 exclude-package / include-package 为准，每次切换订阅都同步写入 config.yaml
   final tun = Map<String, dynamic>.from(config['tun'] ?? {});
