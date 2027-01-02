@@ -38,7 +38,14 @@ String canonicalUrl(String input) {
   // 4. query 不变（保留原语义）
   final query = uri.query;
 
-  return Uri(scheme: scheme, host: host, path: path, query: query.isEmpty ? null : query).toString();
+  return Uri(
+    scheme: scheme,
+    userInfo: uri.userInfo.isNotEmpty ? uri.userInfo : null,
+    host: host,
+    port: uri.hasPort ? uri.port : null,
+    path: path,
+    query: query.isEmpty ? null : query,
+  ).toString();
 }
 
 String formatTimeAgo(int pastMs) {
